@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SpringBonnie World - V1.Final</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; }
+        
+        /* --- MAIN MENU STYLING --- */
+        #main-menu, #credits-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 200; color: white;
+        }
+        #credits-screen { display: none; text-align: center; }
+        
+        .menu-title { font-size: 48px; margin-bottom: 50px; color: #00ff88; letter-spacing: 5px; }
+        
+        .btn-play {
+            padding: 20px 60px; font-size: 28px; cursor: pointer;
+            background: white; color: black; border: none;
+            border-radius: 5px; font-weight: bold; transition: 0.3s;
+        }
+        .btn-play:hover { background: #ccc; transform: scale(1.05); }
+
+        .btn-credits, .btn-back {
+            margin-top: 20px; padding: 10px 30px; font-size: 18px;
+            cursor: pointer; background: transparent; color: white;
+            border: 2px solid white; border-radius: 5px; transition: 0.3s;
+        }
+        .btn-credits:hover, .btn-back:hover { background: white; color: black; }
+
+        /* --- GAME UI --- */
+        #ui { position: absolute; top: 20px; left: 20px; color: white; background: rgba(0,0,0,0.7); padding: 15px; border-radius: 8px; pointer-events: none; z-index: 10; border-left: 4px solid #00ff88; display: none; }
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 10px; height: 10px; border: 2px solid white; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 50; display: none; }
+        #inventory { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; gap: 10px; }
+        .slot { width: 60px; height: 60px; background: rgba(255,255,255,0.1); border: 3px solid #555; border-radius: 8px; display: flex; justify-content: center; align-items: center; }
+        .slot.active { border-color: #fff; background: rgba(255,255,255,0.2); }
+        .item-icon { width: 40px; height: 40px; border-radius: 4px; display: none; background-size: cover; }
+        .has-cube .cube-icon { display: block; background-image: url('https://threejs.org/examples/textures/uv_grid_opengl.jpg'); }
+        .has-flashlight .flash-icon { display: block; background-color: #ffff00; box-shadow: 0 0 10px #ffff00; }
+    </style>
+</head>
+<body>
+
+    <div id="main-menu">
+        <h1 class="menu-title">SPRINGBONNIE WORLD</h1>
+        <button class="btn-play" id="play-btn">PLAY</button>
+        <button class="btn-credits" id="credits-btn">CREDITS</button>
+    </div>
+
+    <div id="credits-screen">
+        <h2>Made By Rio De Souza</h2>
+        <p>EST. 2026</p>
+        <h3 style="color: #00ff88;">THANKS FOR PLAYING</h3>
+        <button class="btn-back" id="back-btn">BACK</button>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="ui">
+        <b>WASD + SHIFT</b>: Move | <b>SPACE</b>: Jump<br>
+        <b>E</b>: Pickup | <b>Right Click</b>: Throw<br>
+        <b>F</b>: Flashlight | <b>N</b>: Night Cycle
+    </div>
+
+    <div id="inventory">
+        <div class="slot active" id="slot1"><div class="item-icon cube-icon"></div><div class="item-icon flash-icon"></div></div>
+        <div class="slot" id="slot2"><div class="item-icon cube-icon"></div><div class="item-icon flash-icon"></div></div>
+        <div class="slot" id="slot3"><div class="item-icon cube-icon"></div><div class="item-icon flash-icon"></div></div>
+        <div class="slot" id="slot4"><div class="item-icon cube-icon"></div><div class="item-icon flash-icon"></div></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // --- SCENE & RENDERER ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const clock = new THREE.Clock();
+        let mixer;
+
+        // Lights
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+        scene.add(ambientLight);
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+        sunLight.position.set(10, 20, 10);
+        scene.add(sunLight);
+        scene.background = new THREE.Color(0x87ceeb);
+
+        const playerFlashlight = new THREE.SpotLight(0xffffff, 0, 50, Math.PI / 6, 0.5, 1);
+        scene.add(playerFlashlight);
+        scene.add(playerFlashlight.target);
+
+        // Ground
+        const loader = new THREE.TextureLoader();
+        const grassTex = loader.load('https://threejs.org/examples/textures/terrain/grasslight-big.jpg');
+        grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
+        grassTex.repeat.set(80, 80);
+        const memeTex = loader.load('https://threejs.org/examples/textures/uv_grid_opengl.jpg');
+
+        const island = new THREE.Mesh(new THREE.BoxGeometry(400, 4, 400), new THREE.MeshStandardMaterial({ map: grassTex }));
+        island.position.y = -2;
+        scene.add(island);
+
+        // --- MODEL ---
+        const gltfLoader = new GLTFLoader();
+        const modelUrl = 'https://raw.githubusercontent.com/RiosLiveLife/Springbonnie-File-V2/main/retro-springbonnie.glb';
+
+        gltfLoader.load(modelUrl, (gltf) => {
+            const model = gltf.scene;
+            model.scale.set(0.2, 0.2, 0.2); 
+            model.position.set(0, 0, -5); 
+            scene.add(model);
+            if (gltf.animations.length > 0) {
+                mixer = new THREE.AnimationMixer(model);
+                mixer.clipAction(gltf.animations[0]).play();
+            }
+        });
+
+        // --- ITEM SPAWNING ---
+        function spawnCube(x, z) {
+            const cube = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: memeTex }));
+            cube.position.set(x, 0.5, z);
+            cube.name = "MemeCube";
+            scene.add(cube);
+        }
+        function spawnFlashlight(x, z) {
+            const flashItem = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.5), new THREE.MeshStandardMaterial({ color: 0xffff00 }));
+            flashItem.position.set(x, 0, z);
+            flashItem.rotation.z = Math.PI / 2;
+            flashItem.name = "FlashlightItem";
+            scene.add(flashItem);
+        }
+        spawnCube(3, -5);
+        spawnFlashlight(-3, 0);
+
+        // --- MENU LOGIC ---
+        const mainMenu = document.getElementById('main-menu');
+        const creditsScreen = document.getElementById('credits-screen');
+        const gameUI = document.getElementById('ui');
+        const gameInv = document.getElementById('inventory');
+        const crosshair = document.getElementById('crosshair');
+
+        document.getElementById('play-btn').addEventListener('click', () => {
+            mainMenu.style.display = 'none';
+            gameUI.style.display = 'block';
+            gameInv.style.display = 'flex';
+            crosshair.style.display = 'block';
+            controls.lock();
+        });
+
+        document.getElementById('credits-btn').addEventListener('click', () => {
+            mainMenu.style.display = 'none';
+            creditsScreen.style.display = 'flex';
+        });
+
+        document.getElementById('back-btn').addEventListener('click', () => {
+            creditsScreen.style.display = 'none';
+            mainMenu.style.display = 'flex';
+        });
+
+        // --- CONTROLS & GAMEPLAY ---
+        let inventory = [null, null, null, null], currentSlot = 1;
+        let isNight = false, moveF = false, moveB = false, moveL = false, moveR = false;
+        let isSprinting = false, canJump = false, velocityY = 0, flashlightEnabled = false;
+
+        const controls = new PointerLockControls(camera, document.body);
+
+        document.addEventListener('mousedown', (e) => { if (e.button === 2 && controls.isLocked) throwCurrentItem(); });
+        document.addEventListener('keydown', (e) => {
+            if(e.code === 'KeyW') moveF = true; if(e.code === 'KeyS') moveB = true;
+            if(e.code === 'KeyA') moveL = true; if(e.code === 'KeyD') moveR = true;
+            if(e.code === 'ShiftLeft') isSprinting = true;
+            if(e.code === 'Space' && canJump) { velocityY = 12; canJump = false; }
+            if(e.code === 'KeyE') pickupItem();
+            if(e.code === 'KeyF') toggleFlashlight();
+            if(e.code === 'KeyN') toggleNight();
+            if(e.code.startsWith('Digit')) selectSlot(parseInt(e.code.replace('Digit','')));
+        });
+        document.addEventListener('keyup', (e) => {
+            if(e.code === 'KeyW') moveF = false; if(e.code === 'KeyS') moveB = false;
+            if(e.code === 'KeyA') moveL = false; if(e.code === 'KeyD') moveR = false;
+            if(e.code === 'ShiftLeft') isSprinting = false;
+        });
+
+        function toggleNight() {
+            isNight = !isNight;
+            scene.background = new THREE.Color(isNight ? 0x000011 : 0x87ceeb);
+            ambientLight.intensity = isNight ? 0.05 : 0.8;
+            sunLight.intensity = isNight ? 0.1 : 1.0;
+        }
+
+        function toggleFlashlight() {
+            if (inventory[currentSlot-1] === "Flashlight") {
+                flashlightEnabled = !flashlightEnabled;
+                playerFlashlight.intensity = flashlightEnabled ? 60 : 0;
+            }
+        }
+
+        function selectSlot(num) {
+            if(num >= 1 && num <= 4) { currentSlot = num; updateUI(); 
+            if (inventory[currentSlot-1] !== "Flashlight") { playerFlashlight.intensity = 0; flashlightEnabled = false; } }
+        }
+
+        function pickupItem() {
+            if (inventory[currentSlot-1]) return;
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            const intersects = raycaster.intersectObjects(scene.children);
+            for (let i = 0; i < intersects.length; i++) {
+                const obj = intersects[i].object;
+                if (intersects[i].distance < 5) {
+                    if (obj.name === "MemeCube") { inventory[currentSlot-1] = "Cube"; scene.remove(obj); updateUI(); break; }
+                    if (obj.name === "FlashlightItem") { inventory[currentSlot-1] = "Flashlight"; scene.remove(obj); updateUI(); break; }
+                }
+            }
+        }
+
+        function throwCurrentItem() {
+            const item = inventory[currentSlot-1];
+            if (!item) return;
+            inventory[currentSlot-1] = null; updateUI();
+            let thrownObj;
+            if (item === "Cube") { thrownObj = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: memeTex })); thrownObj.name = "MemeCube"; }
+            else { thrownObj = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.5), new THREE.MeshStandardMaterial({ color: 0xffff00 })); thrownObj.name = "FlashlightItem"; playerFlashlight.intensity = 0; }
+            thrownObj.position.copy(camera.position); scene.add(thrownObj);
+            const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+            let force = 0.7, grav = 0.2;
+            const timer = setInterval(() => {
+                thrownObj.position.addScaledVector(dir, force); grav -= 0.015; thrownObj.position.y += grav; force *= 0.98;
+                if (thrownObj.position.y <= 0.2) { thrownObj.position.y = (item === "Cube" ? 0.5 : 0.1); clearInterval(timer); }
+            }, 16);
+        }
+
+        function updateUI() {
+            for (let i = 1; i <= 4; i++) {
+                const s = document.getElementById('slot' + i);
+                s.className = 'slot' + (i === currentSlot ? ' active' : '');
+                s.classList.remove('has-cube', 'has-flashlight');
+                if (inventory[i-1] === "Cube") s.classList.add('has-cube');
+                if (inventory[i-1] === "Flashlight") s.classList.add('has-flashlight');
+            }
+        }
+
+        camera.position.set(0, 1.7, 5);
+        let pTime = performance.now();
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const delta = (time - pTime) / 1000;
+            if (mixer) mixer.update(delta);
+            if (controls.isLocked) {
+                velocityY -= 30 * delta;
+                camera.position.y += velocityY * delta;
+                if (camera.position.y < 1.7) { camera.position.y = 1.7; velocityY = 0; canJump = true; }
+                const speed = isSprinting ? 15 : 7;
+                if (moveF) controls.moveForward(speed * delta);
+                if (moveB) controls.moveForward(-speed * delta);
+                if (moveL) controls.moveRight(-speed * delta);
+                if (moveR) controls.moveRight(speed * delta);
+                playerFlashlight.position.copy(camera.position);
+                const d = new THREE.Vector3(); camera.getWorldDirection(d);
+                playerFlashlight.target.position.copy(camera.position).add(d);
+            }
+            pTime = time;
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
